@@ -6,7 +6,21 @@ if(NOT DEFINED CPM_SOURCE_CACHE)
     set(CPM_SOURCE_CACHE "${CMAKE_SOURCE_DIR}/.cpm-cache" CACHE PATH "CPM source cache")
 endif()
 
-if(NOT COMMAND CPMAddPackage)
+set(_local_vendor "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
+if(EXISTS "${_local_vendor}/glfw/CMakeLists.txt" AND NOT DEFINED GFX_RESEARCH_BASE_THIRD_PARTY_DIR)
+    set(GFX_RESEARCH_BASE_THIRD_PARTY_DIR "${_local_vendor}" CACHE PATH "Local dependency sources")
+endif()
+option(GFX_RESEARCH_BASE_USE_VENDOR "Use pre-installed sources in vendor/" ON)
+set(_need_download TRUE)
+if(GFX_RESEARCH_BASE_USE_VENDOR AND EXISTS "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/glfw/CMakeLists.txt")
+    set(_need_download FALSE)
+    foreach(dep glfw/CMakeLists.txt glm/glm/glm.hpp imgui/imgui.cpp tinygltf/tiny_gltf.h tinyobjloader/tiny_obj_loader.h glad/cmake/CMakeLists.txt)
+        if(NOT EXISTS "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/${dep}")
+            message(FATAL_ERROR "Missing dependency ${dep} in the local package. Extract vendor/ in full.")
+        endif()
+    endforeach()
+endif()
+if(_need_download AND NOT COMMAND CPMAddPackage)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake")
 endif()
 
@@ -46,6 +60,7 @@ endfunction()
 
 # Dependencies are downloaded to stable source directories so IDE reloads do not
 # recreate a large FetchContent tree on every clean build directory.
+if(_need_download)
 CPMAddPackage(
     NAME glfw
     GITHUB_REPOSITORY glfw/glfw
@@ -94,6 +109,7 @@ CPMAddPackage(
     DOWNLOAD_ONLY YES
 )
 
+endif()
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

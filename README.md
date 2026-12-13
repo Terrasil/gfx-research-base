@@ -9,7 +9,7 @@ The repository intentionally stays below the level of a game engine. Experiment 
 - CMake 3.25 or newer
 - a C++20 compiler
 - OpenGL 4.6 capable driver
-- Git, used by CPM to fetch dependencies on the first configure
+- Python with Jinja2 for GLAD. The bundled vendor directory supplies C++ sources. Git is needed if you choose to fetch missing sources with CPM.
 
 ## Shared facilities
 
