@@ -32,7 +32,25 @@ The repository intentionally stays below the level of a game engine. Experiment 
 - float texture/framebuffer readback helpers for quantitative experiments
 - reusable mean/median/stddev/p95 statistics helpers
 
-## Build the example
+## Standalone build and tests
+
+Extract the complete folder as `gfx-research-base` next to the research projects. The included vendor tree and assets are self-contained. Python needs Jinja2 to generate GLAD. On Windows, run the following in a terminal configured for your C++ toolchain and Ninja.
+
+```powershell
+py -m pip install Jinja2
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+.\build\gfx-research-base-example.exe
+```
+
+The example requires a driver exposing OpenGL 4.6. In CLion select the `gfx-research-base-example` target. Use a fresh CMake build directory after changing the location of the project. Set `GFX_RESEARCH_BASE_LOCAL_PATH` to this folder if a dependent project still points at another checkout.
+
+`base-viewer` starts the example and draws three frames with ImGui. `base-timer` checks 16 measurement intervals, including repeated calls and reuse of the query slots. Tests are registered only when this project is built on its own with the example enabled. They leave the parent project's test list intact.
+
+On Linux with a headless OpenGL 4.6 OSMesa installation, select the GLFW null backend with both `-DGLFW_BUILD_X11=OFF` and `-DGLFW_BUILD_WAYLAND=OFF` at configure time. The standalone tests select OSMesa automatically. For a real window, keep the platform defaults. The application and ImGui share the OpenGL entry points loaded by GLAD.
+
+## Debug build
 
 ```bash
 cmake -S . -B cmake-build-debug -G Ninja
@@ -43,7 +61,7 @@ Drop an `.obj`, `.gltf` or `.glb` file onto the example window, or enter its pat
 
 ## Use from a research repository
 
-Research repositories import this project through CPM instead of copying the common implementation.
+A research repository can use a sibling checkout with add_subdirectory or import a pinned revision through CPM.
 
 ```cmake
 cmake_minimum_required(VERSION 3.25)
@@ -103,6 +121,8 @@ dragon.load(gfx::research::model_path(gfx::research::ModelAsset::Dragon));
 The same API works when `gfx-research-base` is added as a local CMake subdirectory or fetched through CPM.
 
 ## Measurement helpers
+
+`GpuTimer` keeps four pairs of timestamp queries in flight. It polls only submitted query pairs and preserves the last resolved interval if all slots are busy. Check `has_result()` before using `milliseconds()`. The measured application never waits for a slot. The timer test uses an explicit finish to check reuse deterministically.
 
 `gfx/research/readback.hpp` exposes float readback for complete RGBA/depth textures and single pixels. `gfx/research/statistics.hpp` provides publication-oriented summaries with minimum, maximum, mean, median, sample standard deviation and p95. These helpers are intentionally generic so experiment repositories can keep benchmark-specific logic outside the base.
 

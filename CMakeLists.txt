@@ -29,6 +29,10 @@ set(GFX_RESEARCH_BASE_THIRD_PARTY_DIR "${CMAKE_SOURCE_DIR}/thirdparty" CACHE PAT
 option(GFX_RESEARCH_BASE_BUILD_EXAMPLE "Build the gfx-research-base example" ${PROJECT_IS_TOP_LEVEL})
 option(GFX_RESEARCH_STATIC_RUNTIME "Link the executable runtime statically on supported Windows toolchains" ON)
 
+if(MSVC AND GFX_RESEARCH_STATIC_RUNTIME)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 # Keep all third-party libraries static. The operating system OpenGL/Win32
 # libraries remain normal system dependencies and do not need to be shipped.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libraries" FORCE)
@@ -135,15 +139,24 @@ add_library(gfx_research_imgui STATIC
     "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/imgui/imgui_tables.cpp"
     "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/imgui/imgui_widgets.cpp"
     "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/imgui/backends/imgui_impl_glfw.cpp"
-    "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/imgui/backends/imgui_impl_opengl3.cpp"
+    src/imgui_opengl3.cpp
 )
 target_compile_features(gfx_research_imgui PUBLIC cxx_std_20)
 target_include_directories(gfx_research_imgui SYSTEM PUBLIC
     "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/imgui"
     "${GFX_RESEARCH_BASE_THIRD_PARTY_DIR}/imgui/backends"
 )
-target_link_libraries(gfx_research_imgui PUBLIC glfw)
+target_link_libraries(gfx_research_imgui PUBLIC glfw PRIVATE gfx_research_glad)
 target_compile_definitions(gfx_research_imgui PUBLIC GLFW_INCLUDE_NONE)
+# Header availability alone does not tell ImGui which GLFW backends were built.
+if(UNIX AND NOT APPLE)
+    if(NOT GLFW_BUILD_X11)
+        target_compile_definitions(gfx_research_imgui PRIVATE IMGUI_IMPL_GLFW_DISABLE_X11=)
+    endif()
+    if(NOT GLFW_BUILD_WAYLAND)
+        target_compile_definitions(gfx_research_imgui PRIVATE IMGUI_IMPL_GLFW_DISABLE_WAYLAND=)
+    endif()
+endif()
 
 add_library(gfx-research-base STATIC
     src/application.cpp
@@ -191,4 +204,26 @@ if(GFX_RESEARCH_BASE_BUILD_EXAMPLE)
     target_compile_definitions(gfx-research-base-example PRIVATE
         GFX_RESEARCH_BASE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     )
+endif()
+
+# Only create standalone tests, never change a parent project's test list.
+if(PROJECT_IS_TOP_LEVEL AND GFX_RESEARCH_BASE_BUILD_EXAMPLE)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_test(NAME base-viewer COMMAND gfx-research-base-example)
+        set(_base_smoke_mode window)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT GLFW_BUILD_X11 AND NOT GLFW_BUILD_WAYLAND)
+            set(_base_smoke_mode osmesa)
+        endif()
+        add_executable(gfx-research-base-timer-test tests/gpu_timer.cpp)
+        target_link_libraries(gfx-research-base-timer-test PRIVATE gfx::research_base)
+        gfx_research_configure_executable(gfx-research-base-timer-test)
+        add_test(NAME base-timer COMMAND gfx-research-base-timer-test "${_base_smoke_mode}")
+        set_tests_properties(base-timer PROPERTIES TIMEOUT 90)
+        set_tests_properties(base-viewer PROPERTIES
+            ENVIRONMENT "GFX_RESEARCH_SMOKE=${_base_smoke_mode}"
+            TIMEOUT 90
+            PASS_REGULAR_EXPRESSION "VIEWER_SMOKE_OK frames=3"
+            FAIL_REGULAR_EXPRESSION "Shader compile error|Program link error|GL_INVALID_|GL_OUT_OF_MEMORY")
+    endif()
 endif()

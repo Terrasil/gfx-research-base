@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <string_view>
 #include <utility>
 
 #include <glad/gl.h>
@@ -13,6 +15,13 @@
 
 namespace gfx::research {
     namespace {
+        // Used only by the optional viewer smoke test. Never request a software
+        // context in interactive runs or in the normal measurement paths.
+        std::string_view smoke_mode() {
+            const char* mode = std::getenv("GFX_RESEARCH_SMOKE");
+            return mode ? std::string_view(mode) : std::string_view{};
+        }
+
         void APIENTRY debug_callback(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* message, const void*) {
             if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return;
             std::fprintf(stderr, "OpenGL[%u] type=0x%x severity=0x%x: %s\n", id, type, severity, message);
@@ -23,11 +32,21 @@ namespace gfx::research {
     Application::~Application() { shutdown(); }
 
     bool Application::initialize() {
+#if defined(__linux__)
+        if (smoke_mode() == "osmesa")
+            glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_NULL);
+#endif
         if (!glfwInit()) {
             std::fprintf(stderr, "GLFW initialization failed\n");
             return false;
         }
 
+#if defined(__linux__)
+        if (smoke_mode() == "osmesa") {
+            glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_OSMESA_CONTEXT_API);
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        }
+#endif
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, config_.gl_major);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, config_.gl_minor);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -75,8 +94,19 @@ namespace gfx::research {
 #endif
         }
         ImGui::StyleColorsDark();
-        ImGui_ImplGlfw_InitForOpenGL(window_, true);
-        ImGui_ImplOpenGL3_Init("#version 460 core");
+        if (!ImGui_ImplGlfw_InitForOpenGL(window_, true)) {
+            std::fprintf(stderr, "ImGui GLFW initialization failed\n");
+            ImGui::DestroyContext();
+            shutdown();
+            return false;
+        }
+        if (!ImGui_ImplOpenGL3_Init("#version 460 core")) {
+            std::fprintf(stderr, "ImGui OpenGL initialization failed\n");
+            ImGui_ImplGlfw_Shutdown();
+            ImGui::DestroyContext();
+            shutdown();
+            return false;
+        }
 
         glfwGetFramebufferSize(window_, &framebuffer_width_, &framebuffer_height_);
         framebuffer_width_ = std::max(framebuffer_width_, 1);
@@ -88,6 +118,8 @@ namespace gfx::research {
     int Application::run() {
         if (!initialize()) return 1;
         if (!on_init()) return 2;
+        const bool smoke = smoke_mode() == "window" || smoke_mode() == "osmesa";
+        int smoke_status = 0;
 
         using Clock = std::chrono::steady_clock;
         auto previous = Clock::now();
@@ -121,6 +153,20 @@ namespace gfx::research {
             ImGui::Render();
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             glfwSwapBuffers(window_);
+            if (smoke) {
+                glFinish();
+                if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+                    std::fprintf(stderr, "Viewer smoke: OpenGL error 0x%x on frame %llu\n",
+                                 static_cast<unsigned>(error), static_cast<unsigned long long>(frame_index));
+                    smoke_status = 3;
+                    close();
+                } else if (frame_index == 3) {
+                    std::printf("VIEWER_SMOKE_OK frames=3 size=%dx%d renderer=%s\n",
+                                framebuffer_width_, framebuffer_height_,
+                                reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+                    close();
+                }
+            }
 
             const auto frame_end = Clock::now();
             const float ms = std::chrono::duration<float, std::milli>(frame_end - frame_start).count();
@@ -128,7 +174,7 @@ namespace gfx::research {
         }
 
         on_shutdown();
-        return 0;
+        return smoke_status;
     }
 
     void Application::close() const {
